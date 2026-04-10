@@ -1,0 +1,78 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: meety
+      POSTGRES_PASSWORD: meety_dev
+      POSTGRES_DB: meety
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+
+  # Phase 2A Spike: Bot Runner
+  # Build and run with: docker compose up --build bot-runner
+  bot-runner:
+    build:
+      context: .
+      dockerfile: docker/bot-runner/Dockerfile
+    restart: "no"
+    depends_on:
+      - postgres
+      - redis
+    environment:
+      DATABASE_URL: "postgresql://meety:meety_dev@postgres:5432/meety"
+      REDIS_URL: "redis://redis:6379"
+      CHROME_PATH: "/usr/bin/google-chrome-stable"
+      CHROME_USER_DATA_DIR: "/bot-profile"
+      BOT_DISPLAY_NAME: "Meety Bot"
+      SCREENSHOT_DIR: "/tmp/meety-screenshots"
+      LOG_LEVEL: "debug"
+      NODE_ENV: "production"
+    volumes:
+      - bot_screenshots:/tmp/meety-screenshots
+      # Mount pre-authenticated Chrome profile into container
+      # Run scripts/setup-bot-session.ts locally first, then mount the profile
+      - ./.bot-chrome-profile:/bot-profile:ro
+
+  # Phase 2B Audio Spike — Docker/Linux runtime validation
+  # Run with:
+  #   MEET_URL="https://meet.google.com/xxx-yyy-zzz" \
+  #   HEADLESS=true \
+  #   docker compose run --rm audio-spike
+  #
+  # Or for headful (xvfb) mode:
+  #   HEADLESS=false docker compose run --rm audio-spike
+  audio-spike:
+    build:
+      context: .
+      dockerfile: docker/audio-spike/Dockerfile
+    restart: "no"
+    environment:
+      MEET_URL: "${MEET_URL}"
+      HEADLESS: "${HEADLESS:-true}"
+      CAPTURE_DURATION_MS: "${CAPTURE_DURATION_MS:-30000}"
+      CHROME_PATH: "/usr/bin/google-chrome-stable"
+      SCREENSHOT_DIR: "/tmp/meety-screenshots"
+      AUDIO_DIR: "/tmp/meety-audio"
+      NODE_ENV: "production"
+    volumes:
+      # Mount pre-authenticated Chrome profile (read-only)
+      - ./.bot-chrome-profile:/bot-profile:ro
+      # Mount output dirs to host so we can inspect results
+      - ./spike-audio:/tmp/meety-audio
+      - ./spike-screenshots:/tmp/meety-screenshots
+
+volumes:
+  postgres_data:
+  redis_data:
+  bot_screenshots:

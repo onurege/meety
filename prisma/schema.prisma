@@ -1,0 +1,197 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ---------------------------------------------------------------------------
+// MVP domain schema.
+// ---------------------------------------------------------------------------
+
+enum MeetingStatus {
+  Scheduled
+  BotJoining
+  InMeeting
+  Processing
+  Completed
+  Failed
+}
+
+enum BotSessionStatus {
+  Launching
+  Joining
+  WaitingAdmission
+  Connected
+  Disconnected
+  Failed
+}
+
+enum InsightType {
+  Decision
+  Action
+  Risk
+  FollowUp
+}
+
+// ---------------------------------------------------------------------------
+// MeetingAccessRole — owner created the run; subscriber attached to it
+// ---------------------------------------------------------------------------
+
+enum MeetingAccessRole {
+  Owner
+  Subscriber
+}
+
+// ---------------------------------------------------------------------------
+// Meeting — one row per bot run for a given meeting
+// meetingCode is the canonical Google Meet code (e.g. "abc-defg-hij").
+// It is the deduplication key: at most one active run per code at a time,
+// enforced by the MeetingActiveLock table.
+// ---------------------------------------------------------------------------
+
+model Meeting {
+  id            String        @id @default(uuid())
+  meetUrl       String        @map("meet_url")
+  meetingCode   String        @map("meeting_code")
+  title         String?
+  createdById   String        @map("created_by_id")
+  status        MeetingStatus @default(Scheduled)
+  startedAt     DateTime?     @map("started_at")
+  endedAt       DateTime?     @map("ended_at")
+  failureReason   String?       @map("failure_reason")
+  // Audio artifact — written by bot-runner after leaving the meeting.
+  // All four fields are set together; all nullable so existing rows are unaffected.
+  audioPath       String?       @map("audio_path")        // absolute path on disk (future: GCS URI)
+  audioSizeBytes  Int?          @map("audio_size_bytes")  // used for inline-cap check before API call
+  audioDurationMs Int?          @map("audio_duration_ms") // capture window in ms (for routing + debugging)
+  audioMimeType   String?       @map("audio_mime_type")   // "audio/webm;codecs=opus"
+  createdAt       DateTime      @default(now()) @map("created_at")
+  updatedAt       DateTime      @updatedAt @map("updated_at")
+
+  botSessions MeetingBotSession[]
+  segments    TranscriptSegment[]
+  summary     MeetingSummary?
+  insights    MeetingInsight[]
+  events      MeetingEvent[]
+  access      MeetingAccess[]
+
+  @@index([meetingCode])
+  @@index([createdById, status])
+  @@map("meetings")
+}
+
+// ---------------------------------------------------------------------------
+// MeetingActiveLock — one row per active meeting code.
+// PK on meetingCode makes concurrent inserts race-safe at the DB level:
+// the second concurrent insert fails with a unique PK violation (P2002),
+// which the create handler catches to switch to the attach path.
+// The lock row is deleted when the meeting reaches Completed or Failed.
+// ---------------------------------------------------------------------------
+
+model MeetingActiveLock {
+  meetingCode String   @id @map("meeting_code")
+  meetingId   String   @map("meeting_id")
+  acquiredAt  DateTime @default(now()) @map("acquired_at")
+
+  @@map("meeting_active_locks")
+}
+
+// ---------------------------------------------------------------------------
+// MeetingAccess — which users can see a given meeting run.
+// Owner = submitted first and started the bot.
+// Subscriber = attached to an existing active run.
+// @@unique([meetingId, userId]) makes resubmits by the same user idempotent.
+// ---------------------------------------------------------------------------
+
+model MeetingAccess {
+  id         String            @id @default(uuid())
+  meetingId  String            @map("meeting_id")
+  userId     String            @map("user_id")
+  role       MeetingAccessRole @default(Subscriber)
+  attachedAt DateTime          @default(now()) @map("attached_at")
+
+  meeting Meeting @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+
+  @@unique([meetingId, userId])
+  @@index([userId])
+  @@map("meeting_access")
+}
+
+model MeetingBotSession {
+  id              String           @id @default(uuid())
+  meetingId       String           @map("meeting_id")
+  joinAttemptedAt DateTime?        @map("join_attempted_at")
+  admittedAt      DateTime?        @map("admitted_at")
+  leftAt          DateTime?        @map("left_at")
+  status          BotSessionStatus @default(Launching)
+  failureReason   String?          @map("failure_reason")
+  createdAt       DateTime         @default(now()) @map("created_at")
+
+  meeting Meeting @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+
+  @@index([meetingId])
+  @@map("meeting_bot_sessions")
+}
+
+model TranscriptSegment {
+  id           String  @id @default(uuid())
+  meetingId    String  @map("meeting_id")
+  speakerLabel String  @map("speaker_label")
+  speakerName  String? @map("speaker_name")
+  text         String
+  startMs      Int     @map("start_ms")
+  endMs        Int     @map("end_ms")
+  confidence   Float?
+
+  meeting Meeting @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+
+  @@index([meetingId, startMs])
+  @@map("transcript_segments")
+}
+
+model MeetingSummary {
+  id              String   @id @default(uuid())
+  meetingId       String   @unique @map("meeting_id")
+  generalSummary  String   @map("general_summary")
+  shortSummary    String   @map("short_summary")
+  generatedAt     DateTime @map("generated_at")
+  // Full model identifier exactly as sent in the API request,
+  // e.g. "claude-3-5-sonnet-20241022". Nullable for rows created before Phase 4.
+  analysisModel   String?  @map("analysis_model")
+
+  meeting Meeting @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+
+  @@map("meeting_summaries")
+}
+
+model MeetingInsight {
+  id               String      @id @default(uuid())
+  meetingId        String      @map("meeting_id")
+  type             InsightType
+  text             String
+  ownerName        String?     @map("owner_name")
+  dueDateText      String?     @map("due_date_text")
+  sourceSegmentIds String[]    @map("source_segment_ids")
+  confidence       Float?
+
+  meeting Meeting @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+
+  @@index([meetingId, type])
+  @@map("meeting_insights")
+}
+
+model MeetingEvent {
+  id        String   @id @default(uuid())
+  meetingId String   @map("meeting_id")
+  eventType String   @map("event_type")
+  payload   Json?
+  createdAt DateTime @default(now()) @map("created_at")
+
+  meeting Meeting @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+
+  @@index([meetingId, createdAt])
+  @@map("meeting_events")
+}

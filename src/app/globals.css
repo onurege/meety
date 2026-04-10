@@ -1,0 +1,54 @@
+@import "tailwindcss";
+
+/*
+ * Meetera Design System
+ *
+ * Landing: soft blue-gray bg (#eef2f7)
+ * App: warm gray bg (#f8f9fa)
+ * Cards: white, rounded-2xl, shadow-sm, ring-1
+ * Buttons: rounded-xl, dark primary
+ * Typography: Geist Sans
+ */
+
+:root {
+  --background: #f8f9fa;
+  --background-landing: #eef2f7;
+  --foreground: #18181b;
+  --card: #ffffff;
+  --card-border: #e4e4e7;
+  --muted: #71717a;
+  --muted-light: #a1a1aa;
+  --accent-blue: #dbe6f0;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans), system-ui, -apple-system, sans-serif;
+}
+
+/* Smooth scrollbar */
+.overflow-y-auto {
+  scrollbar-width: thin;
+  scrollbar-color: #d4d4d8 transparent;
+}
+
+.overflow-y-auto::-webkit-scrollbar {
+  width: 6px;
+}
+
+.overflow-y-auto::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.overflow-y-auto::-webkit-scrollbar-thumb {
+  background-color: #d4d4d8;
+  border-radius: 3px;
+}
